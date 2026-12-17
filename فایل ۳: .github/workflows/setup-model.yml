@@ -1,0 +1,60 @@
+name: Download AI Model
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip if already present
+        id: check
+        run: |
+          if [ -f tf.min.js ] && [ -f coco-ssd.min.js ] && [ -f model/model.json ]; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Download TensorFlow.js & COCO-SSD
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          curl -fsSL -o tf.min.js "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"
+          curl -fsSL -o coco-ssd.min.js "https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"
+          ls -la tf.min.js coco-ssd.min.js
+
+      - name: Download model files
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          mkdir -p model
+          BASE="https://storage.googleapis.com/tfjs-models/savedmodel/ssdlite_mobilenet_v2"
+          curl -fsSL -o model/model.json "$BASE/model.json"
+          python3 - << 'EOF'
+          import json, urllib.request, os
+          base = "https://storage.googleapis.com/tfjs-models/savedmodel/ssdlite_mobilenet_v2/"
+          data = json.load(open("model/model.json"))
+          paths = set()
+          for g in data.get("weightsManifest", []):
+              for p in g.get("paths", []):
+                  paths.add(p)
+          for p in paths:
+              print("Downloading", p)
+              urllib.request.urlretrieve(base + p, os.path.join("model", p))
+          print("Model files:", os.listdir("model"))
+          EOF
+
+      - name: Commit files to repo
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add tf.min.js coco-ssd.min.js model/
+          git commit -m "Add offline AI model files" || echo "nothing to commit"
+          git push
